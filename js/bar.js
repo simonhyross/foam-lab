@@ -56,7 +56,7 @@ export class Bar {
   #room() {
     const s = this.scene, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), col = new THREE.Color();
     // --- glazed wall tiles, each set a hair crooked so they catch the light differently
-    const W = .74, H = .37, cols = 50, rows = 25;
+    const W = .74, H = .37, cols = 60, rows = 25;
     const shape = new THREE.Shape([[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]].map(([x, y]) => new THREE.Vector2(x * (W - .05), y * (H - .05))));
     const tileG = new THREE.ExtrudeGeometry(shape, { depth: .04, bevelEnabled: true, bevelSize: .018, bevelThickness: .02, bevelSegments: 2 });
     const tiles = new THREE.InstancedMesh(tileG, new THREE.MeshStandardMaterial({ roughness: .16, metalness: .05, envMapIntensity: .75 }), cols * rows);
@@ -69,13 +69,13 @@ export class Bar {
       col.setHSL(band ? .11 : .42 + Math.random() * .025, band ? .5 : .58, (band ? .2 : .034) + Math.random() * .02);
       tiles.setColorAt(i++, col);
     }
-    const grout = new THREE.Mesh(new THREE.PlaneGeometry(40, 12), new THREE.MeshStandardMaterial({ color: "#0b1a14", roughness: .95 }));
+    const grout = new THREE.Mesh(new THREE.PlaneGeometry(48, 12), new THREE.MeshStandardMaterial({ color: "#0b1a14", roughness: .95 }));
     grout.position.set(0, 3, -4.38);
     s.add(tiles, grout);
 
     // --- bar top
     const w = tex.wood({ base: "#6a3416", planks: 5, repeat: [3.4, 1] });
-    const top = new THREE.Mesh(new THREE.BoxGeometry(40, .3, 7), new THREE.MeshPhysicalMaterial({ map: w, bumpMap: w, bumpScale: .6, roughness: .34, clearcoat: .75, clearcoatRoughness: .16, envMapIntensity: .7 }));
+    const top = new THREE.Mesh(new THREE.BoxGeometry(48, .3, 7), new THREE.MeshPhysicalMaterial({ map: w, bumpMap: w, bumpScale: .6, roughness: .34, clearcoat: .75, clearcoatRoughness: .16, envMapIntensity: .7 }));
     top.position.set(0, -.15, 1.9); top.receiveShadow = true;
     const matTex = tex.badge("Foam", "#7d2410", "#f3e2c4");
     this.coaster = new THREE.Mesh(new THREE.CylinderGeometry(.86, .86, .035, 64), [new THREE.MeshStandardMaterial({ color: "#d9c49c" }), new THREE.MeshStandardMaterial({ map: matTex, roughness: .9 }), new THREE.MeshStandardMaterial({ color: "#d9c49c" })]);
@@ -221,7 +221,7 @@ export class Bar {
     const shape = new THREE.Shape(), k = 40;
     for (let i = 0; i <= k; i++) { const a = i / k * Math.PI * 2, r = 1 + Math.sin(a * 3 + 1) * .1 + Math.sin(a * 5) * .06; shape[i ? "lineTo" : "moveTo"](Math.cos(a) * r, Math.sin(a) * r * .8); }
     this.puddle = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshPhysicalMaterial({ transparent: true, opacity: .78, roughness: .03, clearcoat: 1 }));
-    this.puddle.rotation.x = -Math.PI / 2; this.puddle.position.y = .008; this.puddle.receiveShadow = true; s.add(this.puddle);
+    this.puddle.rotation.x = -Math.PI / 2; this.puddle.position.y = .008; this.puddle.receiveShadow = true; this.puddle.scale.setScalar(.001); s.add(this.puddle);
   }
   #drop(p, v, r, foam, life = 1) { const d = this.drops[this.dropI = (this.dropI + 1) % this.maxDrops]; d.life = life; d.p.copy(p); d.v.copy(v); d.r = r; d.foam = foam; }
 
@@ -309,7 +309,7 @@ export class Bar {
     this.lean ??= { x: 0, y: 0 }; this.lean.x = damp(this.lean.x, px, 3, dt); this.lean.y = damp(this.lean.y, py, 3, dt);
     const c = this.camera, d = frame(c, this.fit);
     this.scene.fog.near = d + 3; this.scene.fog.far = d + 19;           // phones stand further back, so the haze moves too
-    c.position.set(this.camX + this.lean.x * 1.1 + e * 3.5 + Math.sin(t * .7) * sway * 9, this.fit.y + .75 + this.lean.y * .5 + e * 1.6 + Math.sin(t * 1.1) * sway * 3, d + e * 7);
+    c.position.set(this.camX + this.lean.x * 1.1 + e * 3.5 + Math.sin(t * .7) * sway * 9, this.fit.y + .75 + this.lean.y * .5 + e * 1.6 + Math.sin(t * 1.1) * sway * 3, d + e * 5);
     c.lookAt(this.look.set(this.camX, this.fit.y, 0));
     if (sway) c.rotateZ(Math.sin(t * .9) * sway);
     if (this.plunge) { const k = ease(Math.min(1, this.plunge)); c.position.lerp(_a.set(this.x, 3.3, 1.2), k * .85); c.lookAt(_b.set(this.camX, lerp(this.fit.y, 1.4, k), 0)); }
