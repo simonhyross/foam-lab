@@ -80,7 +80,7 @@ const NOISE = /* glsl */`
                mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z); }`;
 
 export class Pint {
-  constructor(envCube, foamTex) {
+  constructor(envCube, foamTex, dropTex) {
     this.root = new THREE.Group();                 // pivot sits at the centre of the rim
     this.glass = new THREE.Group();                // glass space: y=0 is the inside bottom
     this.glass.position.y = -GH;
@@ -94,7 +94,8 @@ export class Pint {
     const U = this.uniforms = {
       uEnv: { value: envCube }, uFoamTex: { value: foamTex },
       uBeer: { value: new THREE.Color() }, uFoam: { value: new THREE.Color() }, uHaze: { value: 0 },
-      uN: { value: new THREE.Vector3(0, 1, 0) }, uLiq: { value: 0 }, uTop: { value: 0 }, uLace: { value: 0 }, uTime: { value: 0 }
+      uN: { value: new THREE.Vector3(0, 1, 0) }, uLiq: { value: 0 }, uTop: { value: 0 }, uLace: { value: 0 }, uTime: { value: 0 },
+      uDrops: { value: dropTex }, uCold: { value: .3 }, uBack: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }
     };
 
     // Beer and foam seen through the side of the glass.
@@ -127,12 +128,17 @@ export class Pint {
               float path = clamp(dot(-N,R),0.,1.);
               float lod = 2.4 + uHaze*4.;
               vec3 seen = textureLod(uEnv, dir, lod).rgb;
-              vec3 absorb = pow(max(uBeer, vec3(.0015)), vec3(.55 + 1.35*path));
+              vec3 absorb = pow(max(uBeer, vec3(.0015)), vec3(.5 + 1.7*path));
               float up = clamp(vL.y/2.6,0.,1.);
-              vec3 beer = seen*absorb*2.6 + absorb*(.42+.5*up)*light*(1.+uHaze*.5);
-              beer += uBeer*pow(1.-nv,2.5)*.25;
-              float tex = texture2D(uFoamTex, vec2(vUv.x*7., vL.y*1.5)).r;
-              vec3 fo = uFoam*vec3(.94,.82,.64)*light*(.6+.5*tex);
+              // light from the lamp side is focused into a bright band on the far side, as a glass of liquid does
+              float side = dot(N, normalize(cross(vec3(0.,1.,0.), -V)));
+              float focus = exp(-pow((side-.42)*3.4,2.))*.9 + exp(-pow((side+.78)*7.,2.))*.35;
+              vec3 beer = seen*absorb*3.2 + absorb*(.16+.42*up)*(1.+uHaze*.7) + absorb*uBeer*focus*(.55+.75*up);
+              beer *= mix(.72, 1., smoothstep(0.,.5,vL.y));
+              beer += uBeer*uBeer*pow(1.-nv,3.)*.3;
+              float tex = texture2D(uFoamTex, vec2(vUv.x*9., vL.y*2.1)).r, fine = texture2D(uFoamTex, vec2(vUv.x*23.+.3, vL.y*5.3)).r;
+              tex = mix(fine, tex, .35 + .65*exp(-abs(edge)*9.));
+              vec3 fo = uFoam*vec3(1.06,.9,.69)*(.42+.7*light)*(.5+.62*tex);
               fo = mix(fo, fo*mix(vec3(1.),uBeer,.45), smoothstep(.16,0.,edge)*.55);
               gl_FragColor = vec4(mix(beer, fo, isFoam), 1.);
             }
@@ -144,7 +150,7 @@ export class Pint {
 
     this.beerTop = new Surface(new THREE.MeshPhysicalMaterial({ roughness: .06, metalness: 0, transparent: true, opacity: .93 }));
     this.beerTop.mesh.renderOrder = 1;
-    this.foamTop = new Surface(new THREE.MeshStandardMaterial({ roughness: .85, map: foamTex, bumpMap: foamTex, bumpScale: 1.4, envMapIntensity: .55, side: THREE.DoubleSide }), .62);
+    this.foamTop = new Surface(new THREE.MeshStandardMaterial({ roughness: .85, map: foamTex, bumpMap: foamTex, bumpScale: 2.6, envMapIntensity: .4, side: THREE.DoubleSide }), .62);
     this.foamTop.mesh.renderOrder = 1;
     this.foamTop.mesh.receiveShadow = true;
 
@@ -154,24 +160,59 @@ export class Pint {
       new THREE.Vector2(.001, -BASE), new THREE.Vector2(.47, -BASE), new THREE.Vector2(.525, -BASE + .03), new THREE.Vector2(.535, 0),
       ...outer.slice(1), new THREE.Vector2(RIM_R + .03, GH + .02), new THREE.Vector2(RIM_R + .012, GH + .028), new THREE.Vector2(RIM_R, GH + .012)
     ], 96);
-    const glassMat = side => {
-      const m = new THREE.MeshPhysicalMaterial({ color: 0xeaf4ee, roughness: .04, metalness: 0, transparent: true, opacity: 1, side, depthWrite: false, envMapIntensity: 1.5 });
-      m.onBeforeCompile = s => {
-        s.fragmentShader = s.fragmentShader.replace("#include <opaque_fragment>", `
-          float fr = pow(1. - abs(dot(normalize(vViewPosition), normal)), 2.6);
-          float spec = max(max(outgoingLight.r, outgoingLight.g), outgoingLight.b);
-          diffuseColor.a = clamp(.035 + fr*.62 + smoothstep(.75, 2.2, spec)*.75, 0., .95);
-          #include <opaque_fragment>`);
-      };
-      return m;
-    };
-    this.back = new THREE.Mesh(shell, glassMat(THREE.BackSide)); this.back.renderOrder = 0.5;
-    this.front = new THREE.Mesh(shell, glassMat(THREE.FrontSide)); this.front.renderOrder = 5;
-    this.front.castShadow = true;
+    const vert = /* glsl */`varying vec3 vW, vN, vL, vV; varying vec2 vUv;
+      void main(){ vL = position; vUv = uv; vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; vN = normalize(mat3(modelMatrix)*normal); vV = normalMatrix*normal; gl_Position = projectionMatrix*viewMatrix*w; }`;
+    const over = { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor };   // premultiplied
+    // Far wall of the glass: bends the blurred room behind it.
+    this.back = new THREE.Mesh(shell, new THREE.ShaderMaterial({ ...over, side: THREE.BackSide, uniforms: U, vertexShader: vert, fragmentShader: /* glsl */`
+      varying vec3 vW, vN, vL, vV; uniform sampler2D uBack; uniform samplerCube uEnv; uniform vec2 uRes;
+      void main(){ vec3 N = -normalize(vN), V = normalize(vW-cameraPosition); float e = 1.-abs(dot(N,V));
+        vec2 uv = gl_FragCoord.xy/uRes, n = normalize(vV).xy;
+        vec3 bent = texture2D(uBack, clamp(uv + n*(.015+.09*e*e), .002, .998)).rgb;
+        vec3 glint = textureLod(uEnv, reflect(V,N), 1.).rgb;
+        float a = smoothstep(.0,.75,e)*.85;
+        gl_FragColor = vec4(bent*vec3(.86,.95,.9)*a + glint*(.05+.5*pow(e,4.)), a); }` }));
+    this.back.renderOrder = 0.5;
+    // Near wall: studio strip lights, edge reflections, condensation.
+    this.front = new THREE.Mesh(shell, new THREE.ShaderMaterial({ ...over, uniforms: U, vertexShader: vert, fragmentShader: /* glsl */`
+      varying vec3 vW, vN, vL, vV; varying vec2 vUv; uniform samplerCube uEnv; uniform sampler2D uDrops; uniform vec3 uBeer, uFoam, uN; uniform float uLiq, uTop, uCold;
+      float strip(vec3 R, float at, float w, float lo, float hi){ float a = atan(R.x, R.z); return smoothstep(w, w*.55, abs(a-at)) * smoothstep(lo, lo+.12, R.y) * smoothstep(hi, hi-.12, R.y); }
+      vec3 lit(vec3 V, vec3 N, float lod){ vec3 R = reflect(V,N); return textureLod(uEnv,R,lod).rgb + vec3(1.,.93,.82)*(strip(R,-1.02,.2,-.5,.62)*2.4 + strip(R,1.25,.07,-.6,.5)*1.5); }
+      void main(){
+        vec3 N = normalize(vN), V = normalize(vW-cameraPosition); float nv = clamp(-dot(N,V),0.,1.), e = 1.-nv;
+        float F = .045 + .9*pow(e,4.2);
+        vec3 R = reflect(V,N), c = lit(V,N,1.)*F;
+        c += vec3(1.,.95,.88)*(strip(R,-1.02,.13,-.42,.55)*.55 + strip(R,1.3,.05,-.5,.4)*.3)*smoothstep(0.,.3,vL.y);
+        c += vec3(1.,.96,.88)*smoothstep(2.6,2.635,vL.y)*(.25+.5*pow(max(N.y,0.),2.));
+        float a = F*.55 + .5*smoothstep(.86,1.,e);
+        c += vec3(.55,.75,.66)*smoothstep(.78,1.,e)*.035;
+        if (vL.y < 0.) { c += uBeer*(.1+.5*pow(e,2.))*step(.01,uTop)*.5; a += .08; }                  // light collects in the heavy base
+        // droplets
+        vec4 d = texture2D(uDrops, vUv); vec2 dn = d.rg*2.-1.;
+        float cold = uCold*mix(.35, 1., smoothstep(uTop+.25, uTop-.35, vL.y))*smoothstep(2.62,2.3,vL.y);
+        float m = smoothstep(.12,.4,d.b)*step(d.a, cold)*smoothstep(0.,.06,vL.y);
+        if (m > .01) {
+          vec3 T = normalize(vec3(vN.z,0.,-vN.x)), B = normalize(cross(N,T)); if (B.y < 0.) B = -B;
+          vec3 Nd = normalize(N + T*dn.x*.95 + B*dn.y*.95);
+          float dl = dot(vL-vec3(0.,uLiq,0.),uN), dt = dot(vL-vec3(0.,uTop,0.),uN);
+          vec3 tint = dt > 0. ? vec3(.05,.09,.07) : dl > 0. ? uFoam*.5 : uBeer*.75;
+          vec3 w = tint*mix(1.75,.28,smoothstep(-.75,.7,dn.y));                                       // a droplet shows the room upside down
+          float s = pow(max(dot(reflect(V,Nd), normalize(vec3(-.5,.62,.6))),0.), 60.);
+          w += vec3(1.,.95,.86)*(s*3.2 + .1*pow(1.-max(-dot(Nd,V),0.),3.));
+          float k = m*mix(.55,.9,1.-d.b);
+          c = mix(c, w, k); a = mix(a, 1., k);
+        }
+        gl_FragColor = vec4(c, clamp(a,0.,1.)); }` }));
+    this.front.renderOrder = 5;
+    this.shade = new THREE.Mesh(shell, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })); this.shade.castShadow = true;
 
     // rising bubbles, kept just inside the wall
-    const NB = 150, bp = new Float32Array(NB * 3), bs = new Float32Array(NB * 2);
-    for (let i = 0; i < NB; i++) { bp.set([Math.random() * Math.PI * 2, Math.random(), .82 + Math.random() * .14], i * 3); bs.set([.35 + Math.random() * .9, .05 + Math.random() * .1], i * 2); }
+    const NB = 620, SITES = 26, site = Array.from({ length: SITES }, () => [Math.random() * 6.283, .55 + Math.random() * .42, .07 + Math.random() * .08]), bp = new Float32Array(NB * 3), bs = new Float32Array(NB * 2);
+    for (let i = 0; i < NB; i++) {                         // most bubbles climb in fine strings from a few rough spots in the glass
+      const free = i % 5 === 0, q = site[i % SITES];
+      bp.set(free ? [Math.random() * 6.283, Math.random(), .5 + Math.random() * .46] : [q[0], Math.random(), q[1]], i * 3);
+      bs.set([free ? .2 + Math.random() ** 3 * .75 : .16 + Math.random() * .16, free ? .05 + Math.random() * .1 : q[2]], i * 2);
+    }
     const bg = new THREE.BufferGeometry();
     bg.setAttribute("position", new THREE.BufferAttribute(bp, 3)); bg.setAttribute("aS", new THREE.BufferAttribute(bs, 2));
     this.bubbleU = { uN: U.uN, uLiq: U.uLiq, uRise: { value: 0 }, uPx: { value: 1 }, uCol: { value: new THREE.Color() } };
@@ -180,22 +221,22 @@ export class Pint {
       vertexShader: /* glsl */`attribute vec2 aS; uniform vec3 uN; uniform float uLiq,uRise,uPx; varying float vA;
         void main(){ float y = fract(position.y + uRise*aS.y*3.)*${GH.toFixed(2)};
           float r = mix(.5,.6,smoothstep(0.,1.6,y)) * position.z;
-          float a = position.x + sin(uRise*2.+position.x*9.)*.02;
+          float a = position.x + sin(uRise*2.+position.y*21.+position.x*9.)*(.012+.03*y/2.6);
           vec3 p = vec3(cos(a)*r, y, sin(a)*r);
           vec4 mv = modelViewMatrix*vec4(p,1.);
           vec3 n = normalize(normalMatrix*vec3(cos(a),0.,sin(a)));
-          vA = step(dot(p-vec3(0.,uLiq,0.),uN), -.02) * smoothstep(.05,.4,dot(n, normalize(-mv.xyz)));
-          gl_Position = projectionMatrix*mv; gl_PointSize = aS.x*uPx*.042/-mv.z; }`,
+          vA = step(dot(p-vec3(0.,uLiq,0.),uN), -.02) * smoothstep(-.1,.5,dot(n, normalize(-mv.xyz)));
+          gl_Position = projectionMatrix*mv; gl_PointSize = max(1.6, aS.x*(.75+.4*y/2.6)*uPx*.042/-mv.z); }`,
       fragmentShader: /* glsl */`uniform vec3 uCol; varying float vA;
         void main(){ vec2 q = gl_PointCoord-.5; float d = length(q)*2.; if(d>1.||vA<.01) discard;
           float ring = smoothstep(.55,.9,d)*smoothstep(1.,.92,d), hi = smoothstep(.35,.0,length(q-vec2(-.14,-.16))*2.);
-          gl_FragColor = vec4(uCol, vA*(ring*.5+hi*.9+.08));
+          gl_FragColor = vec4(uCol, vA*(ring*.4+hi*.8+.12));
           #include <colorspace_fragment>
         }`
     }));
     this.bubbles.frustumCulled = false; this.bubbles.renderOrder = 3;
 
-    this.glass.add(this.body, this.beerTop.mesh, this.foamTop.mesh, this.back, this.front, this.bubbles);
+    this.glass.add(this.body, this.beerTop.mesh, this.foamTop.mesh, this.back, this.front, this.shade, this.bubbles);
   }
 
   setStyle(s, hex) {
@@ -206,7 +247,7 @@ export class Pint {
     this.beerTop.mesh.material.color.set(hex);
     this.foamTop.mesh.material.color.set(s.foam);
     this.bubbleU.uCol.value.set(s.srm > 28 ? "#c89a5e" : "#fff6dc");
-    this.lace = 0;
+    this.lace = 0; this.cold = .3;
   }
 
   // liquid, foam: fractions of glass height. hit: is beer landing on the surface right now?
@@ -227,6 +268,7 @@ export class Pint {
     U.uN.value.copy(n); U.uLiq.value = liqY; U.uTop.value = topY; U.uTime.value = this.time;
     this.lace = Math.max(this.lace, foam > .02 ? topY : 0);
     U.uLace.value = this.lace;
+    this.cold = Math.min(1, (this.cold ?? .3) + dt * (.02 + .11 * Math.min(1, liquid * 2))); U.uCold.value = this.cold;   // cold beer, warm room
 
     const has = total > .004, hasFoam = foam > .004;
     this.body.visible = has || this.lace > 0;

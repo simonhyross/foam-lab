@@ -1,6 +1,7 @@
 // The cellar: a brick vault and three barrels of beer that does not exist.
 import * as THREE from "three";
 import { srmColor } from "./beer.js";
+import { toBack } from "./film.js";
 import { frame } from "./frame.js";
 import * as tex from "./textures.js";
 
@@ -12,6 +13,7 @@ const bounce = t => { const n = 7.56, d = 2.75; return t < 1 / d ? n * t * t : t
 export class Cellar {
   constructor(env, reduceMotion) {
     this.reduceMotion = reduceMotion;
+    this.look = { blur: .0065, bloom: .6, exposure: 1.12, vig: .8, shadow: "#0a0410", sat: 1.02 };
     const s = this.scene = new THREE.Scene();
     s.background = new THREE.Color("#0a0605"); s.fog = new THREE.Fog("#0a0605", 9, 25);
     s.environment = env; s.environmentIntensity = .22;
@@ -21,14 +23,17 @@ export class Cellar {
 
     const arch = tex.brick({ repeat: [9, 13] }), wall = new THREE.MeshStandardMaterial({ map: arch.map, bumpMap: arch.bump, bumpScale: 1.4, roughness: .95, side: THREE.BackSide });
     const V = 5.4, vault = new THREE.Mesh(new THREE.CylinderGeometry(V, V, 34, 48, 1, true, -Math.PI / 2, Math.PI), wall);
-    vault.geometry.rotateX(-Math.PI / 2); vault.position.set(0, .9, -7); s.add(vault);
+    vault.geometry.rotateX(-Math.PI / 2); vault.position.set(0, .9, -7); s.add(toBack(vault));
     const side = tex.brick({ repeat: [13, .5] }), sideM = new THREE.MeshStandardMaterial({ map: side.map, bumpMap: side.bump, bumpScale: 1.4, roughness: .95 });
-    for (const k of [-1, 1]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(34, 1), sideM); m.position.set(k * V, .45, -7); m.rotation.y = -k * Math.PI / 2; s.add(m); }
+    for (const k of [-1, 1]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(34, 1), sideM); m.position.set(k * V, .45, -7); m.rotation.y = -k * Math.PI / 2; s.add(toBack(m)); }
     const ribT = tex.brick({ repeat: [14, .3] }), ribM = new THREE.MeshStandardMaterial({ map: ribT.map, bumpMap: ribT.bump, bumpScale: 1.4, roughness: .95 });
-    for (const z of [-3.2, -8.5, -14]) { const r = new THREE.Mesh(new THREE.TorusGeometry(V - .05, .28, 8, 48, Math.PI), ribM); r.position.set(0, .9, z); s.add(r); }
-    const endT = tex.brick({ repeat: [3, 3] }), end = new THREE.Mesh(new THREE.CircleGeometry(6.4, 40), new THREE.MeshStandardMaterial({ map: endT.map, bumpMap: endT.bump, bumpScale: 1.4, roughness: .95 })); end.position.set(0, .9, -18); s.add(end);
-    const fl = tex.brick({ repeat: [5, 12] }), floor = new THREE.Mesh(new THREE.PlaneGeometry(14, 34), new THREE.MeshPhysicalMaterial({ map: fl.map, bumpMap: fl.bump, bumpScale: 2, color: "#8f857b", roughness: .5, clearcoat: .35, clearcoatRoughness: .4 }));
-    floor.rotation.x = -Math.PI / 2; floor.position.z = -7; floor.receiveShadow = true; s.add(floor);
+    for (const z of [-3.2, -8.5, -14]) { const r = new THREE.Mesh(new THREE.TorusGeometry(V - .05, .28, 8, 48, Math.PI), ribM); r.position.set(0, .9, z); s.add(toBack(r)); }
+    const endT = tex.brick({ repeat: [3, 3] }), end = new THREE.Mesh(new THREE.CircleGeometry(6.4, 40), new THREE.MeshStandardMaterial({ map: endT.map, bumpMap: endT.bump, bumpScale: 1.4, roughness: .95 })); end.position.set(0, .9, -18); s.add(toBack(end));
+    // the near floor stays sharp under the barrels, the far floor blurs with the vault
+    for (const [z0, z1] of [[10, -2.2], [-2.2, -24]]) {
+      const len = z0 - z1, fl = tex.brick({ repeat: [5, len * .35] }), f = new THREE.Mesh(new THREE.PlaneGeometry(14, len), new THREE.MeshPhysicalMaterial({ map: fl.map, bumpMap: fl.bump, bumpScale: 2, color: "#8f857b", roughness: .42, clearcoat: .5, clearcoatRoughness: .3 }));
+      f.rotation.x = -Math.PI / 2; f.position.z = (z0 + z1) / 2; f.receiveShadow = true; s.add(z0 < 0 ? toBack(f) : f);
+    }
 
     // barrel parts
     const prof = []; for (let i = 0; i <= 24; i++) { const u = i / 24 * 2 - 1; prof.push(new THREE.Vector2(HEAD + (BELLY - HEAD) * (1 - u * u), u * L / 2)); }
@@ -54,7 +59,7 @@ export class Cellar {
     [[bodyG, this.bodyM], ...hoops.map(h => [h, this.ironM]), [dimHead, new THREE.MeshStandardMaterial({ color: "#5d3517", roughness: .8 })]].forEach(([g, m]) => {
       const im = new THREE.InstancedMesh(g, m, rest.length);
       rest.forEach(([x, y, z, k], i) => { q.setFromEuler(new THREE.Euler(0, -k * 1.42, 0)); im.setMatrixAt(i, m4.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(.98, .98, .98))); });
-      s.add(im);
+      s.add(toBack(im));
     });
     const beam = new THREE.MeshStandardMaterial({ map: tex.wood({ base: "#4a2912", planks: 1 }), roughness: .8 });
     for (const z of [-.75, .75]) { const b = new THREE.Mesh(new THREE.BoxGeometry(4.9, .16, .22), beam); b.position.set(0, .08, z); b.castShadow = b.receiveShadow = true; s.add(b); }
@@ -63,17 +68,21 @@ export class Cellar {
     const glow = tex.glow("255,170,80"), frameM = new THREE.MeshStandardMaterial({ color: "#241a12", metalness: .8, roughness: .5 });
     this.lamps = [[-3, 4.1, 1.1, 70], [3, 4.1, .6, 70], [0, 5.1, -6, 34], [0, 5.1, -12, 26]].map(([x, y, z, k]) => {
       const g = new THREE.Group();
-      const flame = new THREE.Mesh(new THREE.SphereGeometry(.09, 14, 12), new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffc878").multiplyScalar(3) })); flame.scale.y = 1.6;
+      const flame = new THREE.Mesh(new THREE.SphereGeometry(.09, 14, 12), new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffc878").multiplyScalar(22) })); flame.scale.y = 1.6;
       const top = new THREE.Mesh(new THREE.ConeGeometry(.26, .2, 6), frameM); top.position.y = .36; const bot = new THREE.Mesh(new THREE.CylinderGeometry(.22, .24, .06, 6), frameM); bot.position.y = -.26;
       const chain = new THREE.Mesh(new THREE.CylinderGeometry(.012, .012, 3), frameM); chain.position.y = 1.9;
       g.add(flame, top, bot, chain);
       for (let i = 0; i < 6; i++) { const a = i / 6 * 6.283, r = new THREE.Mesh(new THREE.CylinderGeometry(.012, .012, .54), frameM); r.position.set(Math.cos(a) * .21, .03, Math.sin(a) * .21); g.add(r); }
       const h = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, blending: THREE.AdditiveBlending, depthWrite: false, opacity: .7 })); h.scale.setScalar(2.2); g.add(h);
-      const l = new THREE.PointLight("#ffb168", k, 15, 1.9); g.add(l); g.position.set(x, y, z); s.add(g);
+      const l = new THREE.PointLight("#ffb168", k, 15, 1.9); g.add(l); g.position.set(x, y, z); if (z < -2) toBack(g); s.add(g);
       return { g, l, k, ph: Math.random() * 9 };
     });
     const key = new THREE.SpotLight("#ffcf98", 150, 18, .5, .8, 1.9); key.position.set(-2.4, 5.6, 6.5); key.target.position.set(0, 1.7, 0); key.castShadow = true; key.shadow.mapSize.set(1024, 1024); key.shadow.bias = -.0008; key.shadow.radius = 4;
     s.add(key, key.target, new THREE.HemisphereLight("#ffb877", "#1a0d08", .3));
+    s.traverse(o => { if (o.isLight) o.layers.enableAll(); });
+    // light falling from the lanterns, thick with dust
+    const beamM = tex.beam("#ffb066", .2);
+    for (const [x, y, z] of [[-3, 4.1, 1.1], [3, 4.1, .6], [0, 5.1, -6]]) { const m = new THREE.Mesh(new THREE.CylinderGeometry(.2, 1.9, 4.2, 40, 1, true), beamM); m.position.set(x, y - 2.3, z); s.add(z < -2 ? toBack(m) : m); }
   }
 
   setKegs(kegs, instant) {

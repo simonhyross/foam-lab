@@ -4,6 +4,7 @@ import { STYLES, bandOf, brewOne, guestFromColour, guestFromKeg, lightThrough, S
 import { FILL_LINE, Pour } from "./game.js";
 import { view } from "./frame.js";
 import { sound } from "./audio.js";
+import { Film } from "./film.js";
 import { Bar } from "./bar.js";
 import { Dive } from "./dive.js";
 import { Cellar } from "./cellar.js";
@@ -21,14 +22,13 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 await Promise.race([Promise.all([document.fonts.load("40px Shrikhand"), document.fonts.load("700 40px Figtree")]).catch(() => {}), wait(1800)]);
 
 const canvas = el("view");
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.15;
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
 renderer.shadowMap.enabled = true;
-let dpr = Math.min(devicePixelRatio || 1, 2);
+const film = new Film(renderer);
+let dpr = Math.min(devicePixelRatio || 1, matchMedia("(pointer: coarse)").matches ? 1.6 : 2);
 
 const game = new Pour();
-const bar = new Bar(renderer, reduceMotion);
+const bar = new Bar(renderer, film, reduceMotion);
 const dive = new Dive(reduceMotion);
 const cellar = new Cellar(bar.scene.environment, reduceMotion);
 const rooms = { bar, beer: dive, cellar };
@@ -36,16 +36,20 @@ let room = "bar", moving = false;
 
 // ---------- layout: tell the 3D which part of the screen is free ----------
 function layout() {
-  const W = innerWidth, H = innerHeight, head = document.querySelector("header").getBoundingClientRect(), p = el(`room-${room}`).getBoundingClientRect();
+  const W = innerWidth, H = innerHeight, box = q => document.querySelector(q)?.getBoundingClientRect();
+  const head = box("header"), info = box(`#room-${room} .info`), deck = box(`#room-${room} .deck`), wide = W > 860;
   view.W = W; view.H = H;
-  if (W > 860) view.free = { x: p.right, y: head.bottom - 6, w: Math.max(200, W - p.right), h: H - head.bottom + 6 };
-  else view.free = { x: 0, y: head.bottom, w: W, h: Math.max(140, p.top - head.bottom) };
-  renderer.setPixelRatio(dpr); renderer.setSize(W, H, false);
-  bar.pint.bubbleU.uPx.value = H * dpr / (2 * Math.tan(THREE.MathUtils.degToRad(bar.camera.fov / 2))) * 2;
+  const side = H <= 480;                                       // phone on its side: ticket at the left, scene beside it
+  const x = (wide || side) && (room !== "bar" || side) ? Math.min(info.right, W * .5) : 0;
+  const top = side ? head.bottom - 20 : wide ? 14 : room === "bar" ? info.bottom : head.bottom, bottom = side ? deck.top : wide || room === "bar" ? deck.top + (room === "beer" ? 60 : 0) : info.top;
+  view.free = { x, y: top, w: W - x, h: Math.max(120, bottom - top) };
+  renderer.setPixelRatio(dpr); renderer.setSize(W, H, false); film.resize(W, H, dpr);
+  const px = c => H * dpr / (2 * Math.tan(THREE.MathUtils.degToRad(c.fov / 2)));
+  bar.pint.bubbleU.uPx.value = px(bar.camera) * 2; dive.fizzU.px.value = px(dive.camera);
 }
 addEventListener("resize", layout);
 const panelWatch = new ResizeObserver(layout);
-document.querySelectorAll(".room").forEach(r => panelWatch.observe(r));
+document.querySelectorAll(".info, .deck").forEach(r => panelWatch.observe(r));
 
 // ---------- moving between rooms ----------
 const wipe = el("wipe");
@@ -74,15 +78,15 @@ document.querySelectorAll("[data-go]").forEach(b => b.addEventListener("click", 
 }));
 
 // ---------- the bar ----------
-const ui = { head: el("g-head"), fill: el("g-fill"), spill: el("g-spill"), tilt: el("tilt"), tiltV: el("tilt-v"), pour: el("pourBtn"), serve: el("serveBtn"), next: el("nextBtn"), drink: el("drinkBtn"), water: el("waterBtn"), coach: el("coach"), play: el("play"), verdict: el("verdict") };
+const ui = { head: el("g-head"), headBar: el("g-headbar"), icon: el("tiltIcon"), pourTxt: el("pourTxt"), after: el("after"), order: el("order"), fill: el("g-fill"), spill: el("g-spill"), tilt: el("tilt"), tiltV: el("tilt-v"), pour: el("pourBtn"), serve: el("serveBtn"), next: el("nextBtn"), drink: el("drinkBtn"), water: el("waterBtn"), coach: el("coach"), play: el("play"), verdict: el("verdict") };
 let tally = store.get("foamlab.tally", { n: 0, sum: 0, best: null });
 
-function showTilt() { ui.tilt.value = Math.round(game.tilt); ui.tiltV.textContent = Math.round(game.tilt) + "°"; }
+function showTilt() { ui.tilt.value = Math.round(game.tilt); ui.tiltV.textContent = Math.round(game.tilt) + "°"; ui.icon.style.transform = `rotate(${-game.tilt}deg)`; }
 function setTilt(v) { game.setTilt(v); showTilt(); }
 function setPour(on) {
   game.setPouring(on && !bar.busy && !moving && room === "bar");
   ui.pour.classList.toggle("on", game.pouring);
-  ui.pour.textContent = game.pouring ? "Pouring…" : "Hold to pour";
+  ui.pourTxt.textContent = game.pouring ? "Pouring…" : "Hold to pour";
   if (!game.pouring) sound.pour(false);
 }
 function order(tap, instant) {
@@ -90,9 +94,9 @@ function order(tap, instant) {
   const s = bar.styles[tap];
   game.reset(s); showTilt(); sensors.recentre();
   el("o-style").textContent = s.name;
-  el("o-spec").textContent = `Fill to the line, ${s.head.toFixed(1)} cm head.`;
+  el("o-head").textContent = s.head.toFixed(1);
   el("o-note").textContent = s.note;
-  ui.verdict.hidden = true; ui.play.hidden = false;
+  ui.verdict.hidden = ui.after.hidden = true; ui.play.hidden = ui.order.hidden = ui.coach.hidden = false; ui.coach.textContent = game.coach();
 }
 function serve() {
   if (game.served || bar.busy) return;
@@ -102,7 +106,7 @@ function serve() {
   el("v-notes").replaceChildren(...r.notes.map(n => { const li = document.createElement("li"); li.textContent = n; return li; }));
   tally = { n: tally.n + 1, sum: tally.sum + r.score, best: Math.max(tally.best ?? 0, r.score) };
   store.set("foamlab.tally", tally); showTally();
-  ui.play.hidden = true; ui.verdict.hidden = false;
+  ui.play.hidden = ui.order.hidden = ui.coach.hidden = true; ui.verdict.hidden = ui.after.hidden = false;
   ui.next.disabled = false; ui.drink.disabled = game.level < .1; ui.water.hidden = bar.tipsy < 1;
   sound.clink();
   ui.next.focus({ preventScroll: true });
@@ -181,16 +185,20 @@ el("pourColour").addEventListener("click", () => go("bar", () => order(bar.setGu
 
 // ---------- the cellar ----------
 let kegs = [];
-function choose(i) { cellar.selected = i; [...el("kegs").children].forEach((k, j) => k.setAttribute("aria-pressed", j === i)); }
+function choose(i) {
+  const b = kegs[i]; cellar.selected = i;
+  [...el("kegs").children].forEach((k, j) => k.setAttribute("aria-pressed", j === i));
+  el("k-name").textContent = b.name; el("k-meta").textContent = `${b.kind}, ${b.abv}%, ${b.ibu} IBU`; el("k-note").textContent = b.note;
+}
 function brew(instant) {
   kegs = [brewOne(), brewOne(), brewOne()];
-  el("kegs").replaceChildren(...kegs.map((b, i) => {
+  const order = [0, 2, 1];                                    // left, top, right: as they sit in the stack
+  const chips = kegs.map((b, i) => {
     const k = document.createElement("button"); k.type = "button"; k.className = "keg";
-    k.innerHTML = "<b></b><small><i></i><span></span></small><p></p>";
-    k.querySelector("b").textContent = b.name; k.querySelector("i").style.background = srmColor(b.srm);
-    k.querySelector("span").textContent = `${b.kind}, ${b.abv}%, ${b.ibu} IBU`; k.querySelector("p").textContent = b.note;
-    k.addEventListener("click", () => choose(i)); return k;
-  }));
+    const dot = document.createElement("i"), name = document.createElement("span"); dot.style.background = srmColor(b.srm); name.textContent = b.name;
+    k.append(dot, name); k.style.order = order[i]; k.addEventListener("click", () => choose(i)); return k;
+  });
+  el("kegs").replaceChildren(...chips);
   choose(2); cellar.setKegs(kegs, instant); if (!instant) sound.rumble();
 }
 el("brewBtn").addEventListener("click", () => { if (cellar.roll === 1) brew(); });
@@ -204,7 +212,6 @@ const sensors = initSensors({ setTilt, isServed: () => game.served, phoneBtn: el
 
 // ---------- go ----------
 order(0, true); brew(true); setSrm(4); showTally(); showSound(); layout();
-renderer.compile(bar.scene, bar.camera);
 
 const put = (n, s) => { if (n.textContent !== s) n.textContent = s; };
 let last = performance.now(), slow = 0, coachAt = 0;
@@ -216,13 +223,20 @@ function loop(now) {
   if (room === "bar") {
     game.step(dt);
     if (game.pouring) sound.pour(true, Math.min(1, game.level));
-    put(ui.head, game.headCm.toFixed(1) + " cm"); put(ui.fill, Math.round(game.level / FILL_LINE * 100) + "%"); put(ui.spill, Math.round(game.spillMl) + " ml");
+    put(ui.head, game.headCm.toFixed(1));
+    const fill = Math.round(game.level / FILL_LINE * 100);
+    if (ui.fill.textContent !== fill + "%") { ui.fill.textContent = fill + "%"; ui.pour.style.setProperty("--fill", Math.min(1, fill / 100)); }
+    ui.headBar.style.transform = `scaleX(${Math.min(1, game.headCm / game.style.head / 1.5).toFixed(3)})`; put(ui.spill, Math.round(game.spillMl) + " ml");
     if (!game.served && now > coachAt) { const c = game.coach(); if (c !== ui.coach.textContent) { ui.coach.textContent = c; coachAt = now + 900; } }
     bar.update(dt, t, game, pointer);
   } else rooms[room].update(dt, t, pointer);
-  renderer.render(rooms[room].scene, rooms[room].camera);
+  film.render(rooms[room], t);
   // if the machine is struggling, trade sharpness for smoothness
   if (gap < 200) slow = gap > 26 ? slow + 1 : Math.max(0, slow - 2);
-  if (slow > 45 && dpr > .8) { dpr = Math.max(.75, dpr * .8); slow = 0; layout(); }
+  if (slow > 45) {
+    slow = 0;
+    if (dpr > 1.05) dpr = Math.max(1, dpr * .8); else if (!film.low) film.setLow(); else if (dpr > .8) dpr = Math.max(.7, dpr * .85);
+    layout();
+  }
 }
 requestAnimationFrame(now => { last = now; loop(now); window.foamReady = true; el("cover").classList.add("gone"); });

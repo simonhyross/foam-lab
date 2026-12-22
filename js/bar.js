@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { STYLES, srmColor } from "./beer.js";
 import { FILL_LINE, GLASS_CM } from "./game.js";
 import { GH, Pint } from "./pint.js";
+import { BACK, MIRROR, mirrorCamera, mirrored, toBack } from "./film.js";
 import { frame } from "./frame.js";
 import * as tex from "./textures.js";
 
@@ -12,14 +13,16 @@ const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 
 export class Bar {
-  constructor(renderer, reduceMotion) {
-    this.reduceMotion = reduceMotion;
+  constructor(renderer, film, reduceMotion) {
+    this.reduceMotion = reduceMotion; this.film = film;
+    this.look = { blur: .0085, bloom: .34, exposure: 1, vig: .85, shadow: "#02100c", sat: 1.06 };
     const scene = this.scene = new THREE.Scene();
     scene.background = new THREE.Color("#04120d");
     scene.fog = new THREE.Fog("#04120d", 11, 26);
-    this.camera = new THREE.PerspectiveCamera(32, 1, .1, 60);
-    this.look = new THREE.Vector3(0, 2, 0);
-    this.fit = { w: 3.1, h: 5.5, y: 2.3 };           // what must stay in frame around the glass
+    this.camera = new THREE.PerspectiveCamera(27, 1, .1, 60);
+    this.target = new THREE.Vector3(0, 2, 0);
+    this.mirrorCam = new THREE.PerspectiveCamera(); this.mirrorCam.layers.set(MIRROR);
+    this.fit = { w: 3.5, h: 5.15, y: 2.32 };           // what must stay in frame around the glass
     this.styles = [...STYLES, null];                  // last tap is the guest line
     this.active = 0;
     this.intro = reduceMotion ? 1 : 0;
@@ -29,12 +32,15 @@ export class Bar {
     // Photograph the finished room once: the beer refracts it, the brass and glass reflect it.
     const rt = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
     scene.environment = this.#studio(renderer);
-    const cube = new THREE.CubeCamera(.9, 40, rt); cube.position.set(0, 1.7, .2);
+    const cube = new THREE.CubeCamera(.9, 40, rt); cube.position.set(0, 1.7, .2); cube.children.forEach(c => c.layers.enableAll());
     scene.add(cube); cube.update(renderer, scene); scene.remove(cube);
 
-    this.pint = new Pint(rt.texture, tex.foam());
+    this.pint = new Pint(rt.texture, tex.foam(), tex.droplets());
+    this.pint.uniforms.uBack.value = film.blur.texture; this.pint.uniforms.uRes.value = film.size;
+    mirrored(this.pint.root);
     scene.add(this.pint.root);
-    this.#marks(); this.#fluids();
+    this.#marks(); this.#fluids(); this.#air();
+    scene.traverse(o => { if (o.isLight) o.layers.enableAll(); });
     this.selectTap(0, true);
   }
 
@@ -71,11 +77,22 @@ export class Bar {
     }
     const grout = new THREE.Mesh(new THREE.PlaneGeometry(48, 12), new THREE.MeshStandardMaterial({ color: "#0b1a14", roughness: .95 }));
     grout.position.set(0, 3, -4.38);
-    s.add(tiles, grout);
+    s.add(toBack(tiles), toBack(grout));
 
     // --- bar top
-    const w = tex.wood({ base: "#6a3416", planks: 5, repeat: [3.4, 1] });
-    const top = new THREE.Mesh(new THREE.BoxGeometry(48, .3, 7), new THREE.MeshPhysicalMaterial({ map: w, bumpMap: w, bumpScale: .6, roughness: .34, clearcoat: .75, clearcoatRoughness: .16, envMapIntensity: .7 }));
+    const w = tex.wood({ base: "#4a2612", light: "150,84,40", planks: 4, repeat: [3.4, 1] });
+    const top = new THREE.Mesh(new THREE.BoxGeometry(48, .3, 7), new THREE.MeshPhysicalMaterial({ map: w, bumpMap: w, bumpScale: .6, roughness: .42, clearcoat: .5, clearcoatRoughness: .22, envMapIntensity: .5 }));
+    // polished: the mirror camera's picture is laid over the grain, stronger at a glance and softer further from the glass
+    top.material.onBeforeCompile = sh => {
+      sh.uniforms.uMir = { value: this.film.mirror.texture }; sh.uniforms.uRes = { value: this.film.size }; sh.uniforms.uMirOn = this.mirOn = { value: 1 };
+      sh.fragmentShader = "uniform sampler2D uMir; uniform vec2 uRes; uniform float uMirOn;\n" + sh.fragmentShader.replace("#include <opaque_fragment>", `
+        vec2 muv = gl_FragCoord.xy/uRes; muv.x = 1.-muv.x; muv += normal.xy*.012;
+        vec3 mir = vec3(0.); float mw = 0.;
+        for (int i=-4;i<=4;i++) for (int j=-1;j<=1;j++) { float g = exp(-float(i*i)*.1-float(j*j)*.6); mir += min(texture2D(uMir, muv + vec2(float(j)*.0018, float(i)*.0052)).rgb, vec3(6.))*g; mw += g; }
+        float gr = pow(1.-clamp(dot(normalize(vViewPosition), normal),0.,1.), 2.2);
+        outgoingLight += mir/mw*(.12+1.25*gr)*(.6+1.2*diffuseColor.r)*uMirOn;
+        #include <opaque_fragment>`);
+    };
     top.position.set(0, -.15, 1.9); top.receiveShadow = true;
     const matTex = tex.badge("Foam", "#7d2410", "#f3e2c4");
     this.coaster = new THREE.Mesh(new THREE.CylinderGeometry(.86, .86, .035, 64), [new THREE.MeshStandardMaterial({ color: "#d9c49c" }), new THREE.MeshStandardMaterial({ map: matTex, roughness: .9 }), new THREE.MeshStandardMaterial({ color: "#d9c49c" })]);
@@ -98,45 +115,48 @@ export class Bar {
       m4.compose(new THREE.Vector3(x, y + .36 * sy, -3.95), q, new THREE.Vector3(1, sy, 1));
       labels.setMatrixAt(k, m4); labels.setColorAt(k, col.set(paper[Math.random() * paper.length | 0]).multiplyScalar(.42));
     }
-    s.add(bottles, labels);
+    s.add(mirrored(toBack(bottles)), mirrored(toBack(labels)));
     const glow = this.glowTex = tex.glow(), warm = tex.glow("255,160,60");
     for (const y of [1.06, 2.96]) {
       const b = new THREE.Mesh(new THREE.BoxGeometry(31, .1, .62), shelfM); b.position.set(0, y, -3.95);
-      const led = new THREE.Mesh(new THREE.BoxGeometry(31, .025, .03), new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffb867").multiplyScalar(2.4) })); led.position.set(0, y + .065, -4.24);
-      const halo = new THREE.Mesh(new THREE.PlaneGeometry(38, 2.4), new THREE.MeshBasicMaterial({ map: warm, transparent: true, opacity: .55, blending: THREE.AdditiveBlending, depthWrite: false })); halo.position.set(0, y + .45, -4.28);
-      s.add(b, led, halo);
+      const led = new THREE.Mesh(new THREE.BoxGeometry(31, .05, .03), new THREE.MeshBasicMaterial({ color: new THREE.Color("#ff9f45").multiplyScalar(1.5) })); led.position.set(0, y - .06, -3.63);
+      const halo = new THREE.Mesh(new THREE.PlaneGeometry(38, 2.4), new THREE.MeshBasicMaterial({ map: warm, transparent: true, opacity: .3, blending: THREE.AdditiveBlending, depthWrite: false })); halo.position.set(0, y + .45, -4.28);
+      s.add(toBack(b), mirrored(toBack(led)), toBack(halo));
     }
     // --- neon
-    const sign = this.neon = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 1.31), new THREE.MeshBasicMaterial({ map: tex.neon("Happy Hour", "#ff5a36"), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }));
-    sign.position.set(-9.3, 5, -4.2);
-    const sign2 = sign.clone(); sign2.position.x = 9.3; s.add(sign, sign2);   // one for each end of the bar
-    this.neonLight = new THREE.PointLight("#ff5a36", 9, 7, 1.8); this.neonLight.position.set(-9.3, 5, -3.2); s.add(this.neonLight);
+    const sign = this.neon = new THREE.Mesh(new THREE.PlaneGeometry(3, .94), new THREE.MeshBasicMaterial({ map: tex.neon("Happy Hour", "#ff5a36"), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, color: new THREE.Color(1, 1, 1).multiplyScalar(1.9) }));
+    sign.position.set(-8.95, .43, -4.2);
+    const sign2 = sign.clone(); sign2.position.x = 8.95; s.add(mirrored(sign), mirrored(sign2));   // one for each end of the bar
+    this.neonLight = new THREE.PointLight("#ff5a36", 3, 5, 1.8); this.neonLight.position.set(-8.95, 1.5, -2.4); s.add(this.neonLight);
 
     // --- pendant lamps
     const shade = new THREE.LatheGeometry([[.1, .5], [.14, .46], [.2, .36], [.52, .06], [.56, 0]].map(p => new THREE.Vector2(...p)), 40);
+    const coneG = new THREE.CylinderGeometry(.5, 2.1, 3.7, 40, 1, true), beamM = tex.beam("#ffc98a", .16);
     const enamel = new THREE.MeshStandardMaterial({ color: "#0f5a41", roughness: .22, side: THREE.BackSide }), inner = new THREE.MeshStandardMaterial({ color: "#d8cfb8", roughness: .5 });
     for (const x of [-6.6, -2.5, 2.5, 6.6]) {
       const g = new THREE.Group();
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(.13, 20, 14), new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffe2b0").multiplyScalar(3) })); bulb.position.y = .06;
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(.13, 20, 14), new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffd9a0").multiplyScalar(26) })); bulb.position.y = .06;
       const cord = new THREE.Mesh(new THREE.CylinderGeometry(.015, .015, 4), new THREE.MeshBasicMaterial({ color: "#050505" })); cord.position.y = 2.5;
       const h = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, blending: THREE.AdditiveBlending, depthWrite: false, opacity: .75 })); h.scale.setScalar(2.3); h.position.y = .02;
-      g.add(new THREE.Mesh(shade, enamel), new THREE.Mesh(shade, inner), bulb, cord, h); g.position.set(x, 5.5, -2.2); s.add(g);
-      const l = new THREE.PointLight("#ffc27a", 13, 9, 1.9); l.position.set(x, 5.3, -2.1); s.add(l);
+      const beam = new THREE.Mesh(coneG, beamM); beam.position.y = -1.75;
+      g.add(beam, new THREE.Mesh(shade, enamel), new THREE.Mesh(shade, inner), bulb, cord, h); g.position.set(x, 5.5, -2.2); s.add(mirrored(toBack(g)));
+      const l = new THREE.PointLight("#ffc27a", 8, 9, 1.9); l.position.set(x, 5.3, -2.1); s.add(l);
     }
     // --- lights on the glass
     s.add(new THREE.HemisphereLight("#ffe6c0", "#0c2a20", .28));
-    const key = this.key = new THREE.SpotLight("#ffd9a6", 190, 18, .42, .7, 1.8);
+    const key = this.key = new THREE.SpotLight("#ffd9a6", 88, 18, .42, .7, 1.8);
     key.castShadow = true; key.shadow.mapSize.set(1024, 1024); key.shadow.bias = -.0006; key.shadow.radius = 5; key.shadow.camera.near = 3; key.shadow.camera.far = 16;
     s.add(key, key.target);
     // --- dust and far-off fairy lights, out of focus
-    const N = 46, sg = new THREE.BufferGeometry(), sp = new Float32Array(N * 3);
-    for (let k = 0; k < N; k++) sp.set([(k / N - .5) * 22, 6.75 - Math.abs(Math.sin(k / N * Math.PI * 4)) * .55, -3.6], k * 3);
-    sg.setAttribute("position", new THREE.BufferAttribute(sp, 3));
-    s.add(new THREE.Points(sg, new THREE.PointsMaterial({ map: glow, size: .55, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, color: "#ffcf8a" })));
+    const N = 64, sp = new Float32Array(N * 3);
+    for (let k = 0; k < N; k++) sp.set([(k / N - .5) * 34, 6.05 - Math.abs(Math.sin(k / N * Math.PI * 7)) * .55, -3.6], k * 3);
+    const fairy = new THREE.InstancedMesh(new THREE.SphereGeometry(.032, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffb45e").multiplyScalar(34) }), N);
+    for (let k = 0; k < N; k++) fairy.setMatrixAt(k, m4.makeTranslation(sp[k * 3], sp[k * 3 + 1], sp[k * 3 + 2]));
+    s.add(toBack(fairy));
   }
 
   #taps() {
-    const s = this.scene, brass = new THREE.MeshStandardMaterial({ color: "#d9a441", metalness: 1, roughness: .2 });
+    const scene = this.scene, s = { add: (...o) => o.forEach(x => scene.add(mirrored(x))) }, brass = new THREE.MeshStandardMaterial({ color: "#d9a441", metalness: 1, roughness: .16, envMapIntensity: 1.15 });
     const cyl = (r1, r2, h, seg = 28) => new THREE.CylinderGeometry(r1, r2, h, seg);
     const add = (g, m, x, y, z, rx = 0, rz = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.rotation.set(rx, 0, rz); o.castShadow = true; return o; };
     const n = this.styles.length, span = (n - 1) * GAP, railY = NOZ_Y + .62, railZ = -1.35;
@@ -208,7 +228,7 @@ export class Bar {
       }`
     });
     const g = new THREE.CylinderGeometry(.062, .062, 1, 20, 24, true); g.translate(0, -.5, 0);
-    this.stream = new THREE.Mesh(g, this.streamMat); this.stream.renderOrder = 1.5; s.add(this.stream);
+    this.stream = new THREE.Mesh(g, this.streamMat); this.stream.renderOrder = 1.5; s.add(mirrored(this.stream));
     this.streamLen = 0;
 
     // splashes and spills
@@ -222,6 +242,21 @@ export class Bar {
     for (let i = 0; i <= k; i++) { const a = i / k * Math.PI * 2, r = 1 + Math.sin(a * 3 + 1) * .1 + Math.sin(a * 5) * .06; shape[i ? "lineTo" : "moveTo"](Math.cos(a) * r, Math.sin(a) * r * .8); }
     this.puddle = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshPhysicalMaterial({ transparent: true, opacity: .78, roughness: .03, clearcoat: 1 }));
     this.puddle.rotation.x = -Math.PI / 2; this.puddle.position.y = .008; this.puddle.receiveShadow = true; this.puddle.scale.setScalar(.001); s.add(this.puddle);
+  }
+  #air() {
+    // amber light thrown through the beer onto the bar, and the shadow where the glass sits
+    this.glowPool = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 2.5), new THREE.MeshBasicMaterial({ map: tex.pool(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.contact = new THREE.Mesh(new THREE.CircleGeometry(1.5, 48), new THREE.MeshBasicMaterial({ map: tex.glow("0,0,0"), transparent: true, opacity: .8, depthWrite: false }));
+    for (const [m, y] of [[this.contact, .004], [this.glowPool, .012]]) { m.rotation.x = -Math.PI / 2; m.position.y = y; this.scene.add(m); }
+    // dust turning in the lamplight
+    const N = 90, p = new Float32Array(N * 3), a = new Float32Array(N * 2), g = new THREE.BufferGeometry();
+    for (let i = 0; i < N; i++) { p.set([(Math.random() - .5) * 9, Math.random() * 5.5, -1.2 + Math.random() * 4.4], i * 3); a.set([Math.random() * 6.28, .4 + Math.random() ** 3 * 2.2], i * 2); }
+    g.setAttribute("position", new THREE.BufferAttribute(p, 3)); g.setAttribute("a", new THREE.BufferAttribute(a, 2));
+    this.dustU = { t: { value: 0 }, x: { value: 0 }, px: this.pint.bubbleU.uPx };
+    const dust = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: this.dustU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      vertexShader: `attribute vec2 a; uniform float t,x,px; varying float k; void main(){ vec3 p = position; p.x += sin(t*.11+a.x)*.7 + x; p.y = mod(p.y + t*.035*a.y + sin(t*.23+a.x*3.)*.12, 5.5); p.z += cos(t*.09+a.x)*.4; vec4 m = modelViewMatrix*vec4(p,1.); k = (.35+.65*sin(t*.6+a.x*5.)*.5+.325)/(.6+a.y); gl_Position = projectionMatrix*m; gl_PointSize = a.y*px*.016/-m.z; }`,
+      fragmentShader: `varying float k; void main(){ float d = length(gl_PointCoord-.5)*2.; gl_FragColor = vec4(vec3(1.,.78,.5)*k*.34*smoothstep(1.,.2,d), 1.); }` }));
+    dust.frustumCulled = false; dust.renderOrder = 7; this.scene.add(dust);
   }
   #drop(p, v, r, foam, life = 1) { const d = this.drops[this.dropI = (this.dropI + 1) % this.maxDrops]; d.life = life; d.p.copy(p); d.v.copy(v); d.r = r; d.foam = foam; }
 
@@ -268,6 +303,10 @@ export class Bar {
     r.position.set(x, y, z);
     r.rotation.z = damp(r.rotation.z, tiltZ, 16, dt); r.rotation.x = rx;
     this.coaster.position.x = this.x;
+    const near = clamp(1 - Math.abs(x - this.x) / 2, 0, 1), sits = near * (1 - Math.min(1, r.rotation.z * 1.1)) * (1 - clamp(z / 2, 0, 1));
+    this.contact.position.x = this.x + .06; this.contact.material.opacity = .35 + .5 * sits;
+    this.glowPool.position.set(this.x + 1.25 + r.rotation.z * 1.4, .012, -.1); this.glowPool.material.color.copy(this.beerC).multiplyScalar(1.15 * near * Math.min(1, game.liquid * 1.5) * (1 - clamp(z / 2, 0, 1)));
+    this.dustU.t.value = this.reduceMotion ? 0 : t; this.dustU.x.value = this.x;
     const marks = !game.served && !this.busy, ls = Math.max(1, (this.camera.position.z || 11) / 11);   // keep the labels legible on phones
     for (const m of [this.fillMark, this.headMark]) { const l = m.userData.lab; l.scale.set(.62 * ls, .155 * ls, 1); l.position.x = m.userData.x + .31 * ls; }
     this.fillMark.visible = this.headMark.visible = marks;
@@ -299,20 +338,21 @@ export class Bar {
     if (this.puddleX != null) this.puddle.position.x = this.puddleX - .1; this.puddle.position.z = .25;
 
     this.taps.forEach((tp, i) => { tp.pull = damp(tp.pull, pouring && i === this.active ? 1 : 0, 12, dt); tp.handle.rotation.x = tp.pull * .75; });
-    if (!reduceMotion) { const f = Math.sin(t * 47) > .96 && Math.sin(t * 1.7) > .8 ? .35 : 1; this.neon.material.opacity = f; this.neonLight.intensity = 9 * f; }
+    if (!reduceMotion) { const f = Math.sin(t * 47) > .96 && Math.sin(t * 1.7) > .8 ? .35 : 1; this.neon.material.opacity = f; this.neonLight.intensity = 3 * f; }
 
     // camera: ease in from the door, then lean with the pointer; sway a little if the drinks are adding up
     this.intro = Math.min(1, this.intro + dt / 2.6);
     const e = 1 - ease(this.intro), sway = reduceMotion ? 0 : Math.min(.05, this.tipsy * .012);
-    this.camX = damp(this.camX, this.x, 5, dt);
+    this.camX = damp(this.camX, this.x + Math.sin(r.rotation.z) * .55, 5, dt);          // keep a tipped glass in frame
     const px = reduceMotion ? 0 : pointer.x, py = reduceMotion ? 0 : pointer.y;
     this.lean ??= { x: 0, y: 0 }; this.lean.x = damp(this.lean.x, px, 3, dt); this.lean.y = damp(this.lean.y, py, 3, dt);
     const c = this.camera, d = frame(c, this.fit);
-    this.scene.fog.near = d + 3; this.scene.fog.far = d + 19;           // phones stand further back, so the haze moves too
-    c.position.set(this.camX + this.lean.x * 1.1 + e * 3.5 + Math.sin(t * .7) * sway * 9, this.fit.y + .75 + this.lean.y * .5 + e * 1.6 + Math.sin(t * 1.1) * sway * 3, d + e * 5);
-    c.lookAt(this.look.set(this.camX, this.fit.y, 0));
+    this.scene.fog.near = d + 3; this.scene.fog.far = d + 17;           // phones stand further back, so the haze moves too
+    c.position.set(this.camX + this.lean.x * 1.1 + e * 3.5 + Math.sin(t * .7) * sway * 9, this.fit.y + .62 + this.lean.y * .55 + e * 1.6 + Math.sin(t * 1.1) * sway * 3, d + e * 5);
+    c.lookAt(this.target.set(this.camX, this.fit.y, 0));
     if (sway) c.rotateZ(Math.sin(t * .9) * sway);
     if (this.plunge) { const k = ease(Math.min(1, this.plunge)); c.position.lerp(_a.set(this.x, 3.3, 1.2), k * .85); c.lookAt(_b.set(this.camX, lerp(this.fit.y, 1.4, k), 0)); }
+    c.updateMatrixWorld(); mirrorCamera(c, this.mirrorCam); if (this.mirOn) this.mirOn.value = this.film.low ? 0 : 1;
     this.key.position.set(this.camX - 2.6, 7.6, 4.6); this.key.target.position.set(this.camX, 1.4, 0);
   }
 }

@@ -24,6 +24,7 @@ Plain HTML, CSS and JavaScript modules. No build step and no image files, every 
 
 - `js/game.js` pour rules and scoring, `js/beer.js` styles, colours and the keg generator
 - `js/bar.js`, `js/dive.js`, `js/cellar.js` the three rooms, `js/pint.js` the glass and liquid
+- `js/film.js` the camera look: lens blur behind the subject, reflections on the bar, glow, colour grade. Slow machines drop to a lighter version on their own
 - `js/main.js` controls, room changes and the render loop
 - `vendor/` [three.js](https://threejs.org) 0.187.0, minified
 - `classic.html` the original flat version, also the fallback when a browser has no WebGL

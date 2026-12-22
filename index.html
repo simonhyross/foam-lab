@@ -29,58 +29,77 @@
 
 <main>
   <section class="room" id="room-bar" aria-labelledby="o-style">
-    <div class="ticket" aria-live="polite">
-      <h2 id="o-style">Pilsner</h2>
-      <p id="o-spec">Fill to the line with a 3.0 cm head.</p>
-      <p id="o-note" class="wide"></p>
-    </div>
-    <div class="panel" id="play">
-      <p class="coach" id="coach">Keep the glass tilted and hold to pour.</p>
-      <dl class="gauges">
-        <div><dt>Head</dt><dd id="g-head">0.0 cm</dd></div>
-        <div><dt>Fill</dt><dd id="g-fill">0%</dd></div>
-        <div><dt>Spilled</dt><dd id="g-spill">0 ml</dd></div>
-      </dl>
-      <label class="slide" for="tilt"><span>Tilt</span><input type="range" id="tilt" min="0" max="40" step="1" value="40"><output id="tilt-v" for="tilt">40°</output></label>
-      <div class="btns">
-        <button class="primary big" id="pourBtn" type="button">Hold to pour</button>
-        <button id="serveBtn" type="button">Serve it</button>
-        <button id="phoneBtn" type="button" hidden>Tilt with your phone</button>
-        <button id="lidBtn" type="button" hidden>Tilt with the lid</button>
+    <div class="info">
+      <div class="ticket" id="ticket">
+        <div id="order">
+          <div aria-live="polite">
+            <h2 id="o-style">Pilsner</h2>
+            <p id="o-note"></p>
+          </div>
+          <dl>
+            <div class="headrow"><dt>Head</dt><dd><b id="g-head">0.0</b> of <span id="o-head">3.0</span> cm</dd><i class="bar"><i id="g-headbar"></i></i></div>
+            <div><dt>Fill</dt><dd><b id="g-fill">0%</b></dd></div>
+            <div><dt>Spilled</dt><dd><b id="g-spill">0 ml</b></dd></div>
+          </dl>
+        </div>
+        <div id="verdict" hidden>
+          <div class="stamp"><strong id="v-score">0</strong><span>out of 100</span></div>
+          <h2 id="v-title"></h2>
+          <ul id="v-notes"></ul>
+          <p class="tally"><span>Served <b id="t-count">0</b></span> <span>Average <b id="t-avg">–</b></span> <span>Best <b id="t-best">–</b></span></p>
+        </div>
       </div>
-      <p class="hint" id="sensorMsg" hidden></p>
-      <p class="hint wide">Hold <kbd>Space</kbd> to pour, <kbd>←</kbd> <kbd>→</kbd> to tilt, <kbd>Enter</kbd> to serve. Or grab the glass and the tap. Before you start pouring, click another tap to switch beers.</p>
     </div>
-    <div class="panel" id="verdict" hidden>
-      <div class="scoreline"><strong id="v-score">0</strong><p id="v-title"></p></div>
-      <ul id="v-notes"></ul>
-      <div class="btns">
-        <button class="primary" id="nextBtn" type="button">Next order</button>
+    <div class="deck">
+      <p class="coach" id="coach">Keep the glass tilted and hold to pour.</p>
+      <div class="dock three" id="play">
+        <label class="tilt" for="tilt">
+          <svg viewBox="0 0 40 40" aria-hidden="true"><g id="tiltIcon"><path d="M12 5h16l-1.2 9 .6 3L25.4 35H14.6L12.6 17l.6-3z"/></g></svg>
+          <span class="sr">Tilt</span><input type="range" id="tilt" min="0" max="40" step="1" value="40"><output id="tilt-v" for="tilt">40°</output>
+        </label>
+        <button id="pourBtn" type="button"><span id="pourTxt">Hold to pour</span></button>
+        <div class="btns">
+          <button id="serveBtn" type="button">Serve it</button>
+          <button id="phoneBtn" type="button" hidden>Tilt with your phone</button>
+          <button id="lidBtn" type="button" hidden>Tilt with the lid</button>
+        </div>
+      </div>
+      <div class="dock" id="after" hidden>
         <button id="drinkBtn" type="button">Drink it</button>
+        <button class="primary" id="nextBtn" type="button">Next order</button>
         <button id="waterBtn" type="button" hidden>Have some water</button>
       </div>
-      <p class="tally"><span>Served <b id="t-count">0</b></span> <span>Average <b id="t-avg">–</b></span> <span>Best <b id="t-best">–</b></span></p>
+      <p class="hint" id="sensorMsg" hidden></p>
+      <p class="hint wide"><kbd>Space</kbd> pour <kbd>←</kbd><kbd>→</kbd> tilt <kbd>Enter</kbd> serve. Click another tap to switch beers.</p>
     </div>
   </section>
 
   <section class="room" id="room-beer" aria-labelledby="srm-name" hidden>
-    <div class="panel">
+    <div class="info big">
       <h2 id="srm-name">Gold</h2>
-      <p id="srm-eg">Pilsner, Kölsch, Helles</p>
-      <label class="slide" for="srm"><span>SRM</span><input type="range" id="srm" min="1" max="40" step="1" value="4"><output id="srm-v" for="srm">4</output></label>
+      <p class="lead" id="srm-eg">Pilsner, Kölsch, Helles</p>
       <p class="fact"><b id="srm-light">48%</b> of violet-blue light makes it through one centimetre of this beer. That's all SRM measures, and it's why stout looks black.</p>
-      <div class="btns"><button class="primary" id="pourColour" type="button">Pour one this colour</button></div>
-      <p class="hint">Pop the bubbles. You know you want to. <span id="pops"></span></p>
+    </div>
+    <div class="deck">
+      <div class="dock">
+        <label class="srm" for="srm"><span>SRM</span><input type="range" id="srm" min="1" max="40" step="1" value="4"><output id="srm-v" for="srm">4</output></label>
+        <button class="primary" id="pourColour" type="button">Pour one this colour</button>
+      </div>
+      <p class="hint wide">Pop the bubbles. You know you want to. <span id="pops"></span></p>
     </div>
   </section>
 
-  <section class="room" id="room-cellar" aria-labelledby="cellar-h" hidden>
-    <div class="panel">
-      <h2 id="cellar-h">Tomorrow's kegs</h2>
-      <div class="kegs" id="kegs"></div>
-      <div class="btns">
-        <button class="primary" id="tapKeg" type="button">Tap this one</button>
+  <section class="room" id="room-cellar" aria-labelledby="k-name" hidden>
+    <div class="info big">
+      <h2 id="k-name"></h2>
+      <p class="lead" id="k-meta"></p>
+      <p class="fact" id="k-note"></p>
+    </div>
+    <div class="deck">
+      <div class="kegs" id="kegs" role="group" aria-label="Tomorrow's kegs"></div>
+      <div class="dock">
         <button id="brewBtn" type="button">Brew three more</button>
+        <button class="primary" id="tapKeg" type="button">Tap this one</button>
       </div>
     </div>
   </section>
