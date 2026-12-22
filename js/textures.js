@@ -143,3 +143,42 @@ export function barrelHead(beer, color) {
     g.fillText(`${beer.abv}%`, m, m + 235);
   });
 }
+
+// Condensation. RG: which way each droplet's surface leans, B: its thickness, A: how cold the glass must be before it shows.
+export function droplets(W = 1024, H = 704) {
+  const px = new Uint8Array(W * H * 4);
+  for (let i = 0; i < px.length; i += 4) { px[i] = px[i + 1] = 128; px[i + 3] = 255; }
+  const drop = (cx, cy, rx, ry, age) => {
+    for (let y = Math.floor(cy - ry); y <= cy + ry; y++) for (let x = Math.floor(cx - rx); x <= cx + rx; x++) {
+      const dx = (x - cx) / rx, dy = (y - cy) / ry, q = dx * dx + dy * dy; if (q >= 1) continue;
+      const i = (((y + H) % H) * W + (x + W) % W) * 4, h = Math.sqrt(1 - q) * 255; if (px[i + 2] > h) continue;
+      px[i] = 128 + dx * 127; px[i + 1] = 128 + dy * 127; px[i + 2] = h; px[i + 3] = age * 255;
+    }
+  };
+  for (let i = 0; i < 3400; i++) { const r = rnd(1.7, 3.2); drop(rnd(0, W), rnd(0, H), r, r * rnd(1, 1.2), rnd(.05, .8)); }
+  for (let i = 0; i < 620; i++) { const r = rnd(3, 6.5); drop(rnd(0, W), rnd(0, H), r, r * rnd(1.02, 1.35), rnd(.25, .95)); }
+  for (let i = 0; i < 70; i++) { const r = rnd(6.5, 10.5); drop(rnd(0, W), rnd(0, H), r, r * rnd(1.15, 1.5), rnd(.5, .97)); }
+  for (let i = 0; i < 16; i++) {                               // runs: a heavy drop with a trail above it
+    let x = rnd(0, W), y = rnd(H * .1, H * .5); const age = rnd(.6, .95); drop(x, y, rnd(7, 9.5), rnd(11, 15), age);
+    for (let k = 0; k < rnd(6, 16); k++) { y += rnd(8, 17); x += rnd(-1.6, 1.6); const r = rnd(1.8, 4); drop(x, y, r, r * 1.5, age); }
+  }
+  const t = new THREE.DataTexture(px, W, H, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true;
+  return t;
+}
+
+// soft pool of light, brightest at one end
+export function pool() {
+  return make(256, 256, g => {
+    for (const [x, y, r, a] of [[128, 128, 128, .55], [104, 128, 70, .8], [96, 122, 34, .9]]) {
+      const q = g.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, `rgba(255,255,255,${a})`); q.addColorStop(.45, `rgba(255,255,255,${a * .32})`); q.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = q; g.fillRect(0, 0, 256, 256);
+    }
+  });
+}
+// A shaft of lamplight for an open cone: fades toward its silhouette and along its length.
+export const beam = (color, strength) => new THREE.ShaderMaterial({
+  uniforms: { c: { value: new THREE.Color(color).multiplyScalar(strength) } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+  vertexShader: `varying vec3 n,v; varying float y; void main(){ y = uv.y; vec4 m = modelViewMatrix*vec4(position,1.); v = normalize(-m.xyz); n = normalize(normalMatrix*normal); gl_Position = projectionMatrix*m; }`,
+  fragmentShader: `uniform vec3 c; varying vec3 n,v; varying float y; void main(){ gl_FragColor = vec4(c*pow(abs(dot(normalize(n),normalize(v))),2.4)*y*y*smoothstep(1.,.9,y), 1.); }`
+});

@@ -1,6 +1,7 @@
 // Inside the beer: the SRM scale as a place. Darker beer really does swallow the light.
 import * as THREE from "three";
 import { srmColor, lightThrough } from "./beer.js";
+import { toBack } from "./film.js";
 import { frame } from "./frame.js";
 import * as tex from "./textures.js";
 
@@ -56,6 +57,7 @@ function barley() {
 export class Dive {
   constructor(reduceMotion) {
     this.reduceMotion = reduceMotion;
+    this.look = { blur: .006, bloom: .5, exposure: .92, vig: .45, shadow: "#000000", sat: 1.12 };
     const s = this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(50, 1, .1, 80);
     this.fit = { w: 6.4, h: 7.4 };
@@ -68,11 +70,11 @@ export class Dive {
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(40, 32, 24), new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { hi: { value: this.c.hi }, mid: { value: this.c.mid }, lo: { value: this.c.lo } },
       vertexShader: `varying vec3 p; void main(){ p = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-      fragmentShader: `uniform vec3 hi,mid,lo; varying vec3 p; void main(){ float y = normalize(p).y; vec3 c = mix(mid,hi,smoothstep(0.,.62,y)); c = mix(c,lo,smoothstep(.05,-.6,y)); gl_FragColor = vec4(c,1.);   // not tone mapped, to match how fog colour is applied
+      fragmentShader: `uniform vec3 hi,mid,lo; varying vec3 p; void main(){ float y = normalize(p).y; vec3 c = mix(mid,hi,smoothstep(0.,.62,y)); c = mix(c,lo,smoothstep(.05,-.6,y)); gl_FragColor = vec4(c,1.);
         #include <colorspace_fragment>
       }`
     }));
-    s.add(this.sky);
+    s.add(toBack(this.sky));
 
     // the underside of the head
     const m4 = new THREE.Matrix4(), N = 900;
@@ -83,14 +85,14 @@ export class Dive {
       foam.setMatrixAt(i, m4.makeScale(r, r * .92, r).setPosition(Math.cos(a) * d, CEIL + r * .35 + R(0, .3), Math.sin(a) * d - 5));
     }
     const lid = new THREE.Mesh(new THREE.CircleGeometry(39, 48), this.foamM); lid.rotation.x = Math.PI / 2; lid.position.y = CEIL + .5;
-    s.add(foam, lid);
+    s.add(toBack(foam), toBack(lid));
 
     // shafts of light
     const shaftT = (() => { const c = document.createElement("canvas"); c.width = 64; c.height = 256; const g = c.getContext("2d"), im = g.createImageData(64, 256);
-      for (let y = 0; y < 256; y++) for (let x = 0; x < 64; x++) { const a = Math.sin(x / 63 * Math.PI) ** 2 * (1 - y / 255) ** 1.4; im.data.set([255, 255, 255, a * 255], (y * 64 + x) * 4); }
+      for (let y = 0; y < 256; y++) for (let x = 0; x < 64; x++) { const a = Math.sin(x / 63 * Math.PI) ** 2 * (1 - y / 255) ** 1.4 * Math.min(1, y / 40); im.data.set([255, 255, 255, a * 255], (y * 64 + x) * 4); }
       g.putImageData(im, 0, 0); return new THREE.CanvasTexture(c); })();
     this.shaftM = new THREE.MeshBasicMaterial({ map: shaftT, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
-    this.shafts = Array.from({ length: 7 }, (_, i) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(R(1.2, 3), 14), this.shaftM); m.position.set((i - 3) * 2.7 + R(-.6, .6), CEIL - 6.6, R(-10, -4)); m.rotation.z = -.2 + R(-.06, .06); m.userData.x = m.position.x; s.add(m); return m; });
+    this.shafts = Array.from({ length: 7 }, (_, i) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(R(1.2, 3), 14), this.shaftM); m.position.set((i - 3) * 2.7 + R(-.6, .6), CEIL - 6.6, R(-10, -4)); m.rotation.z = -.2 + R(-.06, .06); m.userData.x = m.position.x; s.add(i % 3 ? toBack(m) : m); return m; });
 
     // hops and barley
     this.solid = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .62, side: THREE.DoubleSide });
@@ -99,7 +101,7 @@ export class Dive {
     for (let i = 0; i < 20; i++) spots.push([R(-6, 6), R(-4, 4), R(-9, .3), R(.34, .5), 1]);
     this.bits = spots.map(([x, y, z, k, b]) => {
       const m = new THREE.Mesh(b ? barG : hopG, this.solid); m.scale.setScalar(k); m.position.set(x, y, z); m.rotation.set(b ? R(0, 6) : R(-.7, .7), R(0, 6), b ? R(0, 6) : R(-1, 1));
-      m.userData = { y, ph: R(0, 6), sp: R(.05, .16) * (Math.random() < .5 ? -1 : 1) }; s.add(m); return m;
+      m.userData = { y, ph: R(0, 6), sp: R(.05, .16) * (Math.random() < .5 ? -1 : 1) }; s.add(z < -4 ? toBack(m) : m); return m;
     });
 
     // bubbles
@@ -120,10 +122,22 @@ export class Dive {
 
     this.sun = new THREE.DirectionalLight("#fff", 3); this.sun.position.set(-3, 9, 5);
     this.hemi = new THREE.HemisphereLight("#fff", "#432", 1.2);
-    s.add(this.sun, this.hemi);
+    s.add(this.sun, this.hemi); this.sun.layers.enableAll(); this.hemi.layers.enableAll();
+    this.#fizz();
     this.rush = 0; this.lean = { x: 0, y: 0 };
   }
   #bubble(b, any) { return Object.assign(b, { x: R(-7, 7), y: any ? R(FLOOR, CEIL) : FLOOR, z: R(-10, 3.2), r: Math.random() < .07 ? R(.2, .36) : R(.03, .14), ph: R(0, 6), s: 1 }); }
+  // champagne-fine bubbles climbing in strings, far too many to be meshes
+  #fizz() {
+    const N = 1500, p = new Float32Array(N * 3), a = new Float32Array(N * 2), g = new THREE.BufferGeometry(), S = Array.from({ length: 46 }, () => [R(-8, 8), R(-11, 2.4), R(.05, .12)]);
+    for (let i = 0; i < N; i++) { const q = S[i % 46], loose = i % 4 === 0; p.set([loose ? R(-8, 8) : q[0], Math.random(), loose ? R(-11, 3) : q[1]], i * 3); a.set([loose ? R(.4, 1.3) : R(.35, .7), loose ? R(.03, .09) : q[2]], i * 2); }
+    g.setAttribute("position", new THREE.BufferAttribute(p, 3)); g.setAttribute("a", new THREE.BufferAttribute(a, 2));
+    this.fizzU = { t: { value: 0 }, px: { value: 1 }, c: this.bubU.uHi, f: this.bubU.uFog };
+    const m = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: this.fizzU, transparent: true, depthWrite: false,
+      vertexShader: `attribute vec2 a; uniform float t,px,f; varying float k; void main(){ float y = fract(position.y+t*a.y); vec3 p = vec3(position.x + sin(y*19.+position.x*7.)*(.02+.1*y), -7.+y*12.1, position.z + cos(y*15.+position.x)*.05); vec4 m = modelViewMatrix*vec4(p,1.); k = exp(-f*f*m.z*m.z)*smoothstep(0.,.08,y); gl_Position = projectionMatrix*m; gl_PointSize = max(1.5, a.x*px*.06/-m.z); }`,
+      fragmentShader: `uniform vec3 c; varying float k; void main(){ vec2 q = gl_PointCoord-.5; float d = length(q)*2.; if (d>1.) discard; gl_FragColor = vec4(c*1.3, k*(.2+.55*smoothstep(.6,.95,d)+.9*smoothstep(.45,.1,length(q-vec2(-.13,-.15))*2.))); }` }));
+    m.frustumCulled = false; this.scene.add(m);
+  }
   arrive() { this.rush = 1; }
 
   // pop the bubble nearest a click (sx, sy in pixels). Returns its size, or 0.
@@ -146,6 +160,7 @@ export class Dive {
   update(dt, t, pointer) {
     this.shown = damp(this.shown, this.srm, 6, dt);
     const s = this.shown, i = Math.floor(s), b = this.beer.set(srmColor(i)).lerp(_c.set(srmColor(Math.min(40, i + 1))), s - i).lerp(_c.set("#7a1f0c"), Math.max(0, s - 22) / 18 * .5);
+    const warm = Math.max(0, 1 - s / 14); b.g *= 1 - .2 * warm; b.b *= 1 - .55 * warm;      // straw reads as lemon at full screen, so pull it toward honey
     const T = Math.pow(lightThrough(s), .32), dark = s / 40;       // eased a touch so stout is murky, not a black screen
     this.c.mid.copy(b).multiplyScalar(.42 + .75 * T); this.c.hi.copy(b).lerp(_c.set("#fff1cf"), .5 * T).multiplyScalar(.8 + 1.5 * T); this.c.lo.copy(b).multiplyScalar(.08 + .5 * T);
     this.fog.color.copy(this.c.mid); this.fog.density = .048 + dark * .05;
@@ -155,7 +170,7 @@ export class Dive {
     this.bubU.uC.value.copy(this.c.mid).multiplyScalar(1.2); this.bubU.uHi.value.copy(b).lerp(_c.set("#fff6df"), .75).multiplyScalar(.45 + .75 * T); this.bubU.uFog.value = this.fog.density;
 
     const calm = this.reduceMotion ? .25 : 1;
-    this.rush = damp(this.rush, 0, 1.3, dt);
+    this.rush = damp(this.rush, 0, 1.3, dt); this.fizzT = (this.fizzT || 0) + dt * calm * (1 + this.rush * 5); this.fizzU.t.value = this.fizzT;
     this.b.forEach((q, k) => {
       q.y += (.35 + q.r * 3.2) * dt * calm * (1 + this.rush * 7);
       if (q.y > CEIL - q.r * .3) this.#bubble(q);
